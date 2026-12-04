@@ -22,3 +22,6 @@ __pycache__/
 
 # Local screenshots.
 previews/
+
+# Private words for tools/privacy_scan.py. Never commit.
+private_words.local.txt
