@@ -19,3 +19,6 @@ __pycache__/
 
 # One-off server setup (uses the ZydanDomain bot).
 *.local.py
+
+# Local screenshots.
+previews/
