@@ -84,7 +84,16 @@ def git_push_stats(cfg: dict, day: int) -> str:
     # Commit only stats.json, whatever else happens to be staged.
     c = git("commit", "-m", f"Day {day} stats", "--", "stats.json", check=False)
     if c.returncode != 0 and "nothing to commit" not in (c.stdout + c.stderr):
-        return f"git commit failed: {c.stderr.strip()[:200]}"
+        return f"git commit failed: {(c.stderr or c.stdout).strip()[:200]}"
+    # Privacy gate: the nightly push may only carry stats.json. Any other unpushed
+    # change (a code edit committed locally) has to be reviewed and pushed by hand.
+    git("fetch", "origin", branch, check=False)
+    changed = git("diff", "--name-only", f"origin/{branch}..HEAD", check=False)
+    if changed.returncode != 0:
+        return f"couldn't compare with origin/{branch}: not pushing."
+    others = sorted({f for f in changed.stdout.split() if f != "stats.json"})
+    if others:
+        return f"not pushing: unpushed commits also change {', '.join(others)} (review and push by hand)."
     for attempt in range(4):
         r = git("push", "origin", f"HEAD:{branch}", check=False)
         if r.returncode == 0:

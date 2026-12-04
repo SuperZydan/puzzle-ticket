@@ -27,6 +27,7 @@ from discord_post import post
 from publish_stats import publish
 
 PROGRESS_RE = re.compile(r"([\d.]+)\s*MKey/s\s*\(([\d,]+) total\)")
+END_MARKER = "Reached end of keyspace"
 log = logging.getLogger("ticket")
 
 
@@ -117,6 +118,20 @@ def run_solver(cfg: dict, chunk: dict, found_file) -> dict:
 
     last_total, last_mkeys, done, errors = 0, 0.0, False, []
     buf = ""
+
+    def scan(line: str) -> None:
+        # Never echo raw solver output. Parse numbers; keep only redacted error lines.
+        # Checks are independent: BitCrack prints "Reached end of keyspace" on the
+        # same line as the last progress update. ("[Info] Done" only ends start-up.)
+        nonlocal last_total, last_mkeys, done
+        m = PROGRESS_RE.search(line)
+        if m:
+            last_mkeys, last_total = float(m.group(1)), int(m.group(2).replace(",", ""))
+        if END_MARKER in line:
+            done = True
+        if "rror" in line:
+            errors.append(redact(line.strip())[:300])
+
     while True:
         data = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
         if not data:
@@ -125,17 +140,12 @@ def run_solver(cfg: dict, chunk: dict, found_file) -> dict:
         parts = re.split(r"[\r\n]", buf)
         buf = parts.pop()
         for line in parts:
-            # Never echo raw solver output. Parse numbers; keep only redacted info lines.
-            m = PROGRESS_RE.search(line)
-            if m:
-                last_mkeys, last_total = float(m.group(1)), int(m.group(2).replace(",", ""))
-            elif "[Info] Done" in line:
-                done = True
-            elif "rror" in line:
-                errors.append(redact(line.strip())[:300])
+            scan(line)
+    scan(buf)
     code = proc.wait()
     seconds = round(time.monotonic() - started)
-    done = done and code == 0  # a run cut off by the time limit counts only what it reported
+    # The whole chunk counts only when BitCrack says it reached the end; otherwise only
+    # what it last reported (that lags the true count by up to one batch).
     keys = chunk["keys"] if done else min(last_total, chunk["keys"])
     status = "done" if done else ("killed" if killed.is_set() else ("timeout" if keys else "error"))
     for e in errors[:5]:
