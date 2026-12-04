@@ -171,10 +171,10 @@ def alert_owner(p: Paths, text: str, test: bool) -> None:
     show_message_box("Puzzle Ticket: possible hit", text)
 
 
-def show_message_box(title: str, text: str) -> None:
-    # MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST | MB_SYSTEMMODAL
-    code = ("import ctypes, sys; ctypes.windll.user32.MessageBoxW(0, sys.argv[1], sys.argv[2], "
-            "0x30 | 0x10000 | 0x40000 | 0x1000)")
+def show_message_box(title: str, text: str, warning: bool = True) -> None:
+    # Warning: MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST | MB_SYSTEMMODAL. Daily: MB_ICONINFORMATION | MB_TOPMOST.
+    flags = (0x30 | 0x10000 | 0x40000 | 0x1000) if warning else (0x40 | 0x40000)
+    code = f"import ctypes, sys; ctypes.windll.user32.MessageBoxW(0, sys.argv[1], sys.argv[2], {flags})"
     exe = sys.executable
     pyw = exe.replace("python.exe", "pythonw.exe")  # no console window; under the task it's pythonw already
     try:
@@ -264,16 +264,28 @@ def main() -> int:
     if run["keys"] == 0:
         log.error("Solver checked no keys today.")
         post("🎟️ Puzzle Ticket: today's run failed before checking any keys. I'll look into it.", cfg, dry_run=dry)
+        daily_popup(cfg, test, f"Day {day} failed before checking any keys (solver status: {run['status']}).\n"
+                               "Nothing was published. See the newest log in state\\logs.")
         return 1
 
-    if not args.no_publish:
-        log.info(f"Stats: {publish(cfg)}")
+    stats_result = publish(cfg) if not args.no_publish else "not published (--no-publish)"
+    log.info(f"Stats: {stats_result}")
     lo, hi = int(cfg["range_start_hex"], 16), int(cfg["range_end_hex"], 16)
     total = sum(int(r["keys"]) for r in read_jsonl(p.runs))
     msg = summary_message(cfg, day, run, total, hi - lo + 1)
     sent = post(msg, cfg, dry_run=dry)
     log.info(f"Discord: {'posted' if sent else 'not posted'}.")
+    daily_popup(cfg, test, f"Day {day}: checked {human_keys(run['keys'])} keys in {round(run['seconds'] / 60)} min. "
+                           f"No luck.\nTotal so far: {human_keys(total)} keys.\n\n"
+                           f"Website: {stats_result}\nDiscord: {'posted' if sent else 'not posted'}")
     return 0
+
+
+def daily_popup(cfg: dict, test: bool, text: str) -> None:
+    """The morning-after window on this PC ("local_alert": {"daily_popup": false} in config turns it off)."""
+    if test or not cfg.get("local_alert", {}).get("daily_popup", True):
+        return
+    show_message_box("Puzzle Ticket", text, warning=False)
 
 
 if __name__ == "__main__":

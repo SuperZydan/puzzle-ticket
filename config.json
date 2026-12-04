@@ -29,5 +29,9 @@
     "webhook_env": "PUZZLE_DISCORD_WEBHOOK",
     "username": "Puzzle Ticket",
     "page_url": "https://superzydanofficial.com/lab/puzzle-ticket"
+  },
+  "local_alert": {
+    "daily_popup": true,
+    "note": "A window on this PC after every run with that night's result. A possible hit always gets its own warning window."
   }
 }

@@ -1,13 +1,19 @@
 """Privacy gate before pushing this repo anywhere public.
 
-Put one private word or phrase per line in private_words.local.txt (gitignored):
-real name, city, employer, family names, usernames. Then:
+Private words, one per line (real name, city, employer, family names, usernames), from
+private_words.local.txt (gitignored) and/or any other list you already keep:
 
     python tools/privacy_scan.py
+    python tools/privacy_scan.py --words <path-to-another-list.txt>   (repeatable)
 
-It checks every commit (added lines, file names, messages, author/committer)
-plus the files in HEAD, case-insensitive, and exits 1 on any hit.
+It checks every commit (added and removed lines, file names, messages, author/committer)
+across all branches, case-insensitive, plus standard patterns: Windows user folders,
+email addresses (except GitHub noreply), Discord webhook URLs and common token prefixes.
+Hits are printed for you to review; exits 1 on any hit. The words themselves are never printed
+except inside a hit line.
 """
+import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,21 +21,42 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORDS_FILE = ROOT / "private_words.local.txt"
 
+STANDARD = {
+    "Windows user folder": re.compile(r"[A-Za-z]:[\\/]+Users[\\/]|/mnt/[a-z]/Users/|\\AppData\\", re.I),
+    "email address": re.compile(r"[\w.+-]+@(?!users\.noreply\.github\.com)[\w-]+\.[\w.-]+"),
+    "Discord webhook URL": re.compile(r"discord(app)?\.com/api/webhooks/", re.I),
+    "token prefix": re.compile(r"\b(ghp_|gho_|github_pat_|xox[abp]-|sk-[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16})"),
+}
+
 
 def git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", check=True).stdout
 
 
+def load_words(files: list[Path]) -> list[str]:
+    words: list[str] = []
+    for f in files:
+        if not f.exists():
+            sys.exit(f"Words file not found: {f.name}")
+        words += [w.strip() for w in f.read_text(encoding="utf-8-sig").splitlines()
+                  if w.strip() and not w.strip().startswith("#")]
+    return list(dict.fromkeys(words))
+
+
 def main() -> None:
-    if not WORDS_FILE.exists():
-        sys.exit(f"Create {WORDS_FILE.name} first (one private word per line).")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--words", action="append", type=Path, default=[],
+                    help="another private-words file (one per line); repeatable")
+    args = ap.parse_args()
+    files = ([WORDS_FILE] if WORDS_FILE.exists() else []) + args.words
+    if not files:
+        sys.exit(f"Create {WORDS_FILE.name} (one private word per line) or pass --words <file>.")
     if "private_words.local.txt" in git("ls-files"):
         sys.exit("private_words.local.txt is tracked by git! Remove it from the index first.")
-    words = [w.strip() for w in WORDS_FILE.read_text(encoding="utf-8-sig").splitlines()
-             if w.strip() and not w.startswith("#")]
+    words = load_words(files)
     if not words:
-        sys.exit("The words file is empty.")
+        sys.exit("The words files are empty.")
 
     history = git("log", "--all", "-p", "--format=COMMIT %h%nAUTHOR %an <%ae>%nCOMMITTER %cn <%ce>%nMSG %s%n%b")
     commit = "?"
@@ -40,13 +67,17 @@ def main() -> None:
         low = line.lower()
         for w in words:
             if w.lower() in low:
-                hits.append(f"{commit}: {line.strip()[:160]}")
+                hits.append(f"{commit}: private word: {line.strip()[:160]}")
+        for label, rx in STANDARD.items():
+            if rx.search(line):
+                hits.append(f"{commit}: {label}: {line.strip()[:160]}")
     for name in git("log", "--all", "--name-only", "--format=").split():
         for w in words:
             if w.lower() in name.lower():
                 hits.append(f"file name: {name}")
 
-    print(f"Checked {len(words)} words across {git('rev-list', '--all', '--count').strip()} commits.")
+    print(f"Checked {len(words)} private words from {len(files)} file(s) plus {len(STANDARD)} standard checks "
+          f"across {git('rev-list', '--all', '--count').strip()} commits.")
     if hits:
         print(f"{len(hits)} HIT(S):")
         print("\n".join(dict.fromkeys(hits)))
