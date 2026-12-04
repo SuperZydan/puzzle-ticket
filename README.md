@@ -7,7 +7,7 @@ Once a day my RTX 4090 spends one hour checking a random, never-repeated slice o
 It's a lottery ticket and a GPU experiment, not a plan. One hour checks about
 11 trillion keys. The range holds 7.3×10^47. The odds of a hit on any day are
 about 1 in 6×10^34. Results go to Discord and to
-[superzydanofficial.com/ai-lab/puzzle-ticket](https://superzydanofficial.com/ai-lab/puzzle-ticket).
+[superzydanofficial.com/lab/puzzle-ticket](https://superzydanofficial.com/lab/puzzle-ticket).
 
 ## How it works
 

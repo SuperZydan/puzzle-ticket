@@ -13,7 +13,7 @@ import urllib.request
 
 from common import looks_secret
 
-UA = "PuzzleTicket/1.0 (+https://superzydanofficial.com/ai-lab/puzzle-ticket)"
+UA = "PuzzleTicket/1.0 (+https://superzydanofficial.com/lab/puzzle-ticket)"
 
 
 def webhook_url(env_name: str) -> str | None:

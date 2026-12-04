@@ -28,6 +28,6 @@
     "enabled": true,
     "webhook_env": "PUZZLE_DISCORD_WEBHOOK",
     "username": "Puzzle Ticket",
-    "page_url": "https://superzydanofficial.com/ai-lab/puzzle-ticket"
+    "page_url": "https://superzydanofficial.com/lab/puzzle-ticket"
   }
 }
