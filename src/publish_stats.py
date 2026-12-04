@@ -1,7 +1,8 @@
 """Write stats.json from the local run log and git-push it (stats.json only).
 
 stats.json holds totals and the last 30 runs. It never holds a key or a chunk
-range. Publishing is refused while a HIT.lock exists.
+range. Writing and pushing are refused while a possible hit is pending (HIT.lock or
+a key file in the private folder).
 Big numbers are strings: totals pass 2^53, which JavaScript can't hold exactly.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from common import ROOT, human_keys, load_config, looks_secret, paths, read_jsonl, sci
+from common import ROOT, hit_pending, human_keys, load_config, looks_secret, paths, read_jsonl, sci
 
 
 def build_stats(cfg: dict, runs: list[dict]) -> dict:
@@ -55,8 +56,8 @@ def build_stats(cfg: dict, runs: list[dict]) -> dict:
 
 def write_stats(cfg: dict) -> dict:
     p = paths(cfg)
-    if p.lock.exists():
-        raise SystemExit("HIT.lock present: not writing stats.json.")
+    if hit_pending(p):
+        raise SystemExit("Possible hit pending: not writing stats.json.")
     stats = build_stats(cfg, read_jsonl(p.runs))
     text = json.dumps(stats, indent=2) + "\n"
     known = (cfg["range_start_hex"], cfg["range_end_hex"], stats["range"]["size"])
@@ -75,8 +76,8 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 
 def git_push_stats(cfg: dict, day: int) -> str:
-    if paths(cfg).lock.exists():
-        return "HIT.lock present: not pushing."
+    if hit_pending(paths(cfg)):
+        return "Possible hit pending: not pushing."
     if git("remote", "get-url", "origin", check=False).returncode != 0:
         return "no git remote yet: stats.json written locally only."
     branch = cfg.get("git_branch", "main")

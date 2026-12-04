@@ -1,5 +1,10 @@
-# A found key never leaves this PC.
+# A found key never leaves this PC. It's written to a private folder OUTSIDE the repo
+# (../PuzzleTicket-private by default); these lines are a second fence in case one of
+# those files is ever copied in here.
 FOUND_KEY_DO_NOT_SHARE*
+POSSIBLE_HIT_READ_ME*
+PuzzleTicket-private/
+PuzzleTicket-selftest-private/
 *.key
 HIT.lock
 

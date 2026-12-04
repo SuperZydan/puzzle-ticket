@@ -1,7 +1,9 @@
 """Post a message to Discord through the webhook in the PUZZLE_DISCORD_WEBHOOK env var.
 
-The webhook URL is never stored in a file. Messages that contain a long hex run
-(anything that could be a private key) are refused.
+The webhook URL is never stored in a file or printed. Messages that contain a long hex
+run (anything that could be a private key) are refused, nothing is posted while a
+possible hit is pending, and allowed_mentions is empty, so a post can never ping
+@everyone, @here, a role or a user.
 """
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from common import looks_secret
+from common import hit_pending, looks_secret, paths
 
 UA = "PuzzleTicket/1.0 (+https://superzydanofficial.com/lab/puzzle-ticket)"
 
@@ -32,6 +34,9 @@ def webhook_url(env_name: str) -> str | None:
 def post(content: str, cfg: dict, dry_run: bool = False) -> bool:
     if looks_secret(content):
         raise RuntimeError("Refusing to post: message contains a long hex string.")
+    if hit_pending(paths(cfg)):
+        print("Discord: possible hit pending, posting nothing.")
+        return False
     d = cfg.get("discord", {})
     if dry_run:
         print(f"[discord dry-run] {content}")

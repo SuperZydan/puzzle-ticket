@@ -3,9 +3,11 @@
 Flow: refuse if a HIT.lock exists -> pick + reserve an unused chunk -> run the
 solver for the daily budget -> log -> publish stats.json -> post to Discord.
 
-On a possible hit: the key exists only in FOUND_KEY_DO_NOT_SHARE.txt (written by
-the solver). This script never reads it, never prints it, writes HIT.lock so no
-later run starts, skips stats.json, and posts only "possible hit, checking offline".
+On a possible hit (see handle_possible_hit): the key exists only in
+FOUND_KEY_DO_NOT_SHARE.txt in the private folder outside the repo, written by the
+solver. This script never reads it or prints it. It writes HIT.lock so no later run
+starts, and stops: no stats.json, no git, no Discord. The public side looks like a
+night the PC was off. The only alert is a local one, on this PC.
 Nothing in this project builds or broadcasts a transaction.
 """
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -21,8 +24,8 @@ import time
 from datetime import datetime, timezone
 
 from chunk_picker import pick_chunk, reserve
-from common import (ADDRESS_RE, HIT_MESSAGE, PUZZLE_160_ADDRESS, TEST_PUZZLE_40_ADDRESS, human_keys, pretty_sci,
-                    load_config, paths, read_jsonl, append_jsonl, redact, sci, to_wsl_path)
+from common import (ADDRESS_RE, PUZZLE_160_ADDRESS, TEST_PUZZLE_40_ADDRESS, Paths, hit_pending, human_keys,
+                    pretty_sci, load_config, paths, read_jsonl, append_jsonl, redact, to_wsl_path)
 from discord_post import post
 from publish_stats import publish
 
@@ -156,6 +159,56 @@ def run_solver(cfg: dict, chunk: dict, found_file) -> dict:
             "keys_per_second": round(keys / seconds) if seconds else 0}
 
 
+def alert_owner(p: Paths, text: str, test: bool) -> None:
+    """Tell only the person at this PC. Never the key: just that the key file exists and where.
+
+    Writes POSSIBLE_HIT_READ_ME.txt next to the key file, then (real runs only) pops a
+    message box from a detached process, so the scheduled task can still end.
+    """
+    p.alert.write_text(text + "\n", encoding="utf-8")
+    if test:
+        return  # the self-test checks the file; no pop-up during tests
+    show_message_box("Puzzle Ticket: possible hit", text)
+
+
+def show_message_box(title: str, text: str) -> None:
+    # MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST | MB_SYSTEMMODAL
+    code = ("import ctypes, sys; ctypes.windll.user32.MessageBoxW(0, sys.argv[1], sys.argv[2], "
+            "0x30 | 0x10000 | 0x40000 | 0x1000)")
+    exe = sys.executable
+    pyw = exe.replace("python.exe", "pythonw.exe")  # no console window; under the task it's pythonw already
+    try:
+        subprocess.Popen([pyw if os.path.exists(pyw) else exe, "-c", code, text, title], close_fds=True,
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
+                         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    except OSError:
+        log.warning("Couldn't show the local alert window; see the alert file.")
+
+
+def handle_possible_hit(cfg: dict, p: Paths, day: int, run: dict, started_utc: str, ended_utc: str,
+                        test: bool) -> int:
+    """The win case. Everything here stays on this PC.
+
+    - The key stays where the solver wrote it: p.found, in the private folder outside the repo.
+      Nothing here opens, reads, prints, logs or posts it.
+    - HIT.lock (local, gitignored state/) stops every later run, stats write, push and post.
+    - No stats.json, no git, no Discord: the public stats stay at the last normal night.
+    - The run log and log file (both local, gitignored) say only "possible hit".
+    - One local alert for the owner.
+    """
+    p.lock.write_text(f"Possible hit at {ended_utc}. The key file is in the private folder, outside the repo. "
+                      "Don't share it, don't publish, don't run again until checked.\n", encoding="utf-8")
+    append_jsonl(p.runs, {"day": day, "status": "possible_hit", "started_utc": started_utc,
+                          "ended_utc": ended_utc, "keys": "0", "seconds": run["seconds"],
+                          "keys_per_second": run["keys_per_second"]})
+    log.warning("POSSIBLE HIT. Key file written locally. Nothing published or posted. No further runs.")
+    alert_owner(p, f"Possible hit on Puzzle #{cfg['puzzle']} at {ended_utc} (UTC).\n\n"
+                   f"The key file is {p.found}\n\n"
+                   "Nothing was published or posted. Don't share the key or this file, and don't start "
+                   "another run. Check it offline.", test)
+    return 2
+
+
 def summary_message(cfg: dict, day: int, run: dict, total: int, range_size: int) -> str:
     minutes = round(run["seconds"] / 60)
     url = cfg["discord"].get("page_url", "")
@@ -171,7 +224,12 @@ def main() -> int:
     ap.add_argument("--config")
     ap.add_argument("--discord-dry-run", action="store_true", help="print Discord messages instead of posting")
     ap.add_argument("--no-publish", action="store_true")
+    ap.add_argument("--test-alert", action="store_true", help="show the local alert window once, with a test text")
     args = ap.parse_args()
+
+    if args.test_alert:
+        show_message_box("Puzzle Ticket: test alert", "Test only. This is the window you'd see on a possible hit.")
+        return 0
 
     cfg = load_config(args.config)
     p = paths(cfg)
@@ -179,7 +237,7 @@ def main() -> int:
     test = bool(cfg.get("test_mode"))
     dry = args.discord_dry_run or test  # tests never post for real
 
-    if p.lock.exists() or (p.found.exists() and p.found.stat().st_size > 0):
+    if hit_pending(p):
         p.lock.touch()
         log.error("HIT.lock / key file present: not running. Check the key offline, then follow the README.")
         return 3
@@ -198,14 +256,7 @@ def main() -> int:
     ended_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     if p.found.exists() and p.found.stat().st_size > 0:
-        p.lock.write_text(f"Possible hit at {ended_utc}. The key is only in {p.found.name}. "
-                          "Don't share it, don't publish, don't run again until checked.\n", encoding="utf-8")
-        append_jsonl(p.runs, {"day": day, "status": "possible_hit", "started_utc": started_utc,
-                              "ended_utc": ended_utc, "keys": "0", "seconds": run["seconds"],
-                              "keys_per_second": run["keys_per_second"]})
-        log.warning("POSSIBLE HIT. Key file written locally. No stats, no further runs. Check it offline.")
-        post(HIT_MESSAGE, cfg, dry_run=dry)
-        return 2
+        return handle_possible_hit(cfg, p, day, run, started_utc, ended_utc, test)
 
     append_jsonl(p.runs, {"day": day, "status": run["status"], "started_utc": started_utc,
                           "ended_utc": ended_utc, "keys": str(run["keys"]), "seconds": run["seconds"],
