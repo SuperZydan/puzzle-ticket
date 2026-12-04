@@ -1,0 +1,219 @@
+"""Daily Puzzle Ticket: one time-boxed solver run against Bitcoin Puzzle #160.
+
+Flow: refuse if a HIT.lock exists -> pick + reserve an unused chunk -> run the
+solver for the daily budget -> log -> publish stats.json -> post to Discord.
+
+On a possible hit: the key exists only in FOUND_KEY_DO_NOT_SHARE.txt (written by
+the solver). This script never reads it, never prints it, writes HIT.lock so no
+later run starts, skips stats.json, and posts only "possible hit, checking offline".
+Nothing in this project builds or broadcasts a transaction.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import logging
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+from chunk_picker import pick_chunk, reserve
+from common import (ADDRESS_RE, HIT_MESSAGE, PUZZLE_160_ADDRESS, TEST_PUZZLE_40_ADDRESS, human_keys, pretty_sci,
+                    load_config, paths, read_jsonl, append_jsonl, redact, sci, to_wsl_path)
+from discord_post import post
+from publish_stats import publish
+
+PROGRESS_RE = re.compile(r"([\d.]+)\s*MKey/s\s*\(([\d,]+) total\)")
+log = logging.getLogger("ticket")
+
+
+def setup_logging(logs_dir) -> None:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    log.setLevel(logging.INFO)
+    fh = logging.FileHandler(logs_dir / f"run-{stamp}.log", encoding="utf-8")
+    fh.setFormatter(fmt)
+    log.addHandler(fh)
+    if sys.stdout is not None:  # pythonw has no console
+        sh = logging.StreamHandler(sys.stdout)
+        sh.setFormatter(fmt)
+        log.addHandler(sh)
+
+
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def limit_gpu_power(cfg: dict):
+    """Lower the GPU power limit for the run if allowed. Returns a restore function."""
+    pct = cfg.get("gpu_power_limit_percent")
+    if not pct:
+        return lambda: None
+    if not is_admin():
+        log.info("GPU power limit: skipped (needs an elevated task).")
+        return lambda: None
+    q = subprocess.run(["nvidia-smi", "--query-gpu=power.limit,power.default_limit",
+                        "--format=csv,noheader,nounits"], capture_output=True, text=True)
+    try:
+        current, default = (float(x) for x in q.stdout.strip().splitlines()[0].split(","))
+    except Exception:
+        log.info("GPU power limit: couldn't read limits, skipped.")
+        return lambda: None
+    target = round(default * pct / 100)
+    r = subprocess.run(["nvidia-smi", "-pl", str(target)], capture_output=True, text=True)
+    if r.returncode != 0:
+        log.info("GPU power limit: nvidia-smi refused, skipped.")
+        return lambda: None
+    log.info(f"GPU power limit: {current:.0f} W -> {target} W for the run.")
+
+    def restore():
+        subprocess.run(["nvidia-smi", "-pl", str(round(current))], capture_output=True)
+        log.info(f"GPU power limit restored to {current:.0f} W.")
+    return restore
+
+
+def build_command(cfg: dict, chunk: dict, found_file) -> list[str]:
+    values = {
+        "solver_exe": cfg["solver_exe"],
+        "address": cfg["address"],
+        "start_hex": chunk["start_hex"],
+        "count_hex": f"{chunk['keys']:x}",
+        "found_file": str(found_file),
+        "found_file_wsl": to_wsl_path(found_file),
+        "timeout_seconds": str(cfg["minutes_per_day"] * 60),
+    }
+    cmd = [a.format(**values) for a in cfg["solver_cmd"]]
+    # Hard rule: the solver gets exactly one target, and it's the allowed address.
+    targets = [a for a in cmd if ADDRESS_RE.match(a)]
+    allowed = TEST_PUZZLE_40_ADDRESS if cfg.get("test_mode") else PUZZLE_160_ADDRESS
+    if targets != [allowed]:
+        raise SystemExit("Refusing to run: solver command must target only the puzzle address.")
+    return cmd
+
+
+def run_solver(cfg: dict, chunk: dict, found_file) -> dict:
+    cmd = build_command(cfg, chunk, found_file)
+    budget = cfg["minutes_per_day"] * 60
+    hard_stop = budget + cfg.get("grace_seconds", 300)
+    log.info(f"Solver start: {human_keys(chunk['keys'])} keys, budget {budget // 60} min.")
+    started = time.monotonic()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    killed = threading.Event()
+
+    def stopper():
+        try:
+            proc.wait(timeout=hard_stop)
+        except subprocess.TimeoutExpired:
+            killed.set()
+            proc.kill()
+    threading.Thread(target=stopper, daemon=True).start()
+
+    last_total, last_mkeys, done, errors = 0, 0.0, False, []
+    buf = ""
+    while True:
+        data = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
+        if not data:
+            break
+        buf += data.decode("utf-8", "replace")
+        parts = re.split(r"[\r\n]", buf)
+        buf = parts.pop()
+        for line in parts:
+            # Never echo raw solver output. Parse numbers; keep only redacted info lines.
+            m = PROGRESS_RE.search(line)
+            if m:
+                last_mkeys, last_total = float(m.group(1)), int(m.group(2).replace(",", ""))
+            elif "[Info] Done" in line:
+                done = True
+            elif "rror" in line:
+                errors.append(redact(line.strip())[:300])
+    code = proc.wait()
+    seconds = round(time.monotonic() - started)
+    done = done and code == 0  # a run cut off by the time limit counts only what it reported
+    keys = chunk["keys"] if done else min(last_total, chunk["keys"])
+    status = "done" if done else ("killed" if killed.is_set() else ("timeout" if keys else "error"))
+    for e in errors[:5]:
+        log.warning(f"solver: {e}")
+    log.info(f"Solver end: status={status} exit={code} keys={keys:,} in {seconds}s "
+             f"(last reported {last_mkeys:.0f} MKey/s).")
+    return {"status": status, "keys": keys, "seconds": seconds,
+            "keys_per_second": round(keys / seconds) if seconds else 0}
+
+
+def summary_message(cfg: dict, day: int, run: dict, total: int, range_size: int) -> str:
+    minutes = round(run["seconds"] / 60)
+    url = cfg["discord"].get("page_url", "")
+    return (f"🎟️ Day {day} ticket for Bitcoin Puzzle #{cfg['puzzle']} ({cfg['website']['prize_btc']} BTC): "
+            f"checked {human_keys(run['keys'])} keys in {minutes} min. No luck.\n"
+            f"Total so far: {human_keys(total)} keys = {pretty_sci(total / range_size * 100)}% of the range. "
+            f"Today's odds were about 1 in {pretty_sci(range_size / run['keys'])}."
+            + (f"\n{url}" if url else ""))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config")
+    ap.add_argument("--discord-dry-run", action="store_true", help="print Discord messages instead of posting")
+    ap.add_argument("--no-publish", action="store_true")
+    args = ap.parse_args()
+
+    cfg = load_config(args.config)
+    p = paths(cfg)
+    setup_logging(p.logs)
+    test = bool(cfg.get("test_mode"))
+    dry = args.discord_dry_run or test  # tests never post for real
+
+    if p.lock.exists() or (p.found.exists() and p.found.stat().st_size > 0):
+        p.lock.touch()
+        log.error("HIT.lock / key file present: not running. Check the key offline, then follow the README.")
+        return 3
+
+    runs = read_jsonl(p.runs)
+    day = sum(1 for r in runs if int(r.get("keys", "0")) > 0) + 1
+    chunk = pick_chunk(cfg, read_jsonl(p.covered))
+    reserve(cfg, chunk, day)
+    started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    restore = limit_gpu_power(cfg)
+    try:
+        run = run_solver(cfg, chunk, p.found)
+    finally:
+        restore()
+    ended_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    if p.found.exists() and p.found.stat().st_size > 0:
+        p.lock.write_text(f"Possible hit at {ended_utc}. The key is only in {p.found.name}. "
+                          "Don't share it, don't publish, don't run again until checked.\n", encoding="utf-8")
+        append_jsonl(p.runs, {"day": day, "status": "possible_hit", "started_utc": started_utc,
+                              "ended_utc": ended_utc, "keys": "0", "seconds": run["seconds"],
+                              "keys_per_second": run["keys_per_second"]})
+        log.warning("POSSIBLE HIT. Key file written locally. No stats, no further runs. Check it offline.")
+        post(HIT_MESSAGE, cfg, dry_run=dry)
+        return 2
+
+    append_jsonl(p.runs, {"day": day, "status": run["status"], "started_utc": started_utc,
+                          "ended_utc": ended_utc, "keys": str(run["keys"]), "seconds": run["seconds"],
+                          "keys_per_second": run["keys_per_second"]})
+    if run["keys"] == 0:
+        log.error("Solver checked no keys today.")
+        post("🎟️ Puzzle Ticket: today's run failed before checking any keys. I'll look into it.", cfg, dry_run=dry)
+        return 1
+
+    if not args.no_publish:
+        log.info(f"Stats: {publish(cfg)}")
+    lo, hi = int(cfg["range_start_hex"], 16), int(cfg["range_end_hex"], 16)
+    total = sum(int(r["keys"]) for r in read_jsonl(p.runs))
+    msg = summary_message(cfg, day, run, total, hi - lo + 1)
+    sent = post(msg, cfg, dry_run=dry)
+    log.info(f"Discord: {'posted' if sent else 'not posted'}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

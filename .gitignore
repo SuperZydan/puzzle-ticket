@@ -1,0 +1,18 @@
+# A found key never leaves this PC.
+FOUND_KEY_DO_NOT_SHARE*
+*.key
+HIT.lock
+
+# Local state: chunk ranges, run log, logs. covered.jsonl must stay private.
+state/
+test_state/
+logs/
+*.log
+
+# Machine-specific paths and settings.
+config.local.json
+
+__pycache__/
+*.pyc
+.env
+.env.*

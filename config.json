@@ -1,0 +1,33 @@
+{
+  "puzzle": 160,
+  "address": "1NBC8uXJy1GiJ6drkiZa1WuKn51ps7EPTv",
+  "range_start_hex": "8000000000000000000000000000000000000000",
+  "range_end_hex": "ffffffffffffffffffffffffffffffffffffffff",
+  "range_note": "2^159 to 2^160-1",
+  "minutes_per_day": 60,
+  "budget_fill": 0.95,
+  "keys_per_second_estimate": 3150000000,
+  "keys_per_second_note": "cuBitCrack built for RTX 4090 (sm_89), -b 128 -t 256 -p 1024: 3.18 GKey/s sustained, measured 2026-12-04",
+  "solver_exe": "cuBitCrack",
+  "solver_cmd": [
+    "wsl", "-e", "timeout", "-s", "INT", "{timeout_seconds}",
+    "{solver_exe}", "-d", "0", "-c", "-b", "128", "-t", "256", "-p", "1024",
+    "--keyspace", "{start_hex}:+{count_hex}",
+    "-o", "{found_file_wsl}",
+    "{address}"
+  ],
+  "grace_seconds": 300,
+  "gpu_power_limit_percent": 70,
+  "state_dir": "state",
+  "git_branch": "main",
+  "website": {
+    "publish": true,
+    "prize_btc": 16
+  },
+  "discord": {
+    "enabled": true,
+    "webhook_env": "PUZZLE_DISCORD_WEBHOOK",
+    "username": "Puzzle Ticket",
+    "page_url": "https://superzydanofficial.com/ai-lab/puzzle-ticket"
+  }
+}

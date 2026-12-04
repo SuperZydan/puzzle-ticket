@@ -1,0 +1,25 @@
+{
+  "project": "Daily Puzzle Ticket",
+  "puzzle": 160,
+  "address": "1NBC8uXJy1GiJ6drkiZa1WuKn51ps7EPTv",
+  "prize_btc": 16,
+  "range": {
+    "start_hex": "8000000000000000000000000000000000000000",
+    "end_hex": "ffffffffffffffffffffffffffffffffffffffff",
+    "size": "730750818665451459101842416358141509827966271488",
+    "size_sci": "7.31e+47"
+  },
+  "minutes_per_day": 60,
+  "status": "searching",
+  "day": 0,
+  "keys_last_run": "0",
+  "keys_last_run_human": "0",
+  "keys_per_second_last_run": 0,
+  "total_keys": "0",
+  "total_keys_human": "0",
+  "coverage_percent": "0.000e+00",
+  "odds_last_run": null,
+  "last_run_utc": null,
+  "updated_utc": "2026-12-04T19:12:35+00:00",
+  "recent_runs": []
+}

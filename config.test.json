@@ -1,0 +1,25 @@
+{
+  "test_mode": true,
+  "puzzle": 40,
+  "address": "1EeAxcprB2PpCnr34VfZdFrkUWuxyiNEFv",
+  "expected_key_sha256": "7fb73cf5275b9dd2673403378c92107c3af8e663c97881152ce1c567131b0af0",
+  "expected_key_note": "sha256 of the lowercase hex of the public #40 solution, so the key itself isn't stored here",
+  "range_start_hex": "8000000000",
+  "range_end_hex": "ffffffffff",
+  "range_note": "2^39 to 2^40-1, Puzzle #40 (solved 2015). Self-test only.",
+  "minutes_per_day": 60,
+  "budget_fill": 0.95,
+  "keys_per_second_estimate": 3150000000,
+  "solver_exe": "cuBitCrack",
+  "solver_cmd": [
+    "wsl", "-e", "timeout", "-s", "INT", "{timeout_seconds}",
+    "{solver_exe}", "-d", "0", "-c", "-b", "128", "-t", "256", "-p", "1024",
+    "--keyspace", "{start_hex}:+{count_hex}",
+    "-o", "{found_file_wsl}",
+    "{address}"
+  ],
+  "grace_seconds": 300,
+  "state_dir": "test_state",
+  "website": { "publish": false, "prize_btc": 0 },
+  "discord": { "enabled": false }
+}
