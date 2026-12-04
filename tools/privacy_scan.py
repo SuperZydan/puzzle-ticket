@@ -23,7 +23,9 @@ WORDS_FILE = ROOT / "private_words.local.txt"
 
 STANDARD = {
     "Windows user folder": re.compile(r"[A-Za-z]:[\\/]+Users[\\/]|/mnt/[a-z]/Users/|\\AppData\\", re.I),
-    "email address": re.compile(r"[\w.+-]+@(?!users\.noreply\.github\.com)[\w-]+\.[\w.-]+"),
+    # noreply addresses (GitHub's, the Co-Authored-By line) aren't anyone's inbox.
+    "email address": re.compile(r"\b(?!noreply@)(?![\w.+-]*\+[\w.-]*@users\.noreply)[\w.+-]+@(?!users\.noreply\.github\.com)"
+                                r"[\w-]+\.[\w.-]+"),
     "Discord webhook URL": re.compile(r"discord(app)?\.com/api/webhooks/", re.I),
     "token prefix": re.compile(r"\b(ghp_|gho_|github_pat_|xox[abp]-|sk-[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16})"),
 }
@@ -59,15 +61,19 @@ def main() -> None:
         sys.exit("The words files are empty.")
 
     history = git("log", "--all", "-p", "--format=COMMIT %h%nAUTHOR %an <%ae>%nCOMMITTER %cn <%ce>%nMSG %s%n%b")
-    commit = "?"
+    commit, current = "?", ""
     hits = []
     for line in history.splitlines():
         if line.startswith("COMMIT "):
-            commit = line.split()[1]
+            commit, current = line.split()[1], ""
+        elif line.startswith("diff --git "):
+            current = line.split(" b/", 1)[-1]
         low = line.lower()
         for w in words:
             if w.lower() in low:
                 hits.append(f"{commit}: private word: {line.strip()[:160]}")
+        if current == "tools/privacy_scan.py":
+            continue  # its own patterns would match themselves
         for label, rx in STANDARD.items():
             if rx.search(line):
                 hits.append(f"{commit}: {label}: {line.strip()[:160]}")
