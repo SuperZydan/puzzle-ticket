@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 .env
 .env.*
+
+# One-off server setup (uses the ZydanDomain bot).
+*.local.py
