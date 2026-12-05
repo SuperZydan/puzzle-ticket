@@ -30,3 +30,6 @@ previews/
 
 # Private words for tools/privacy_scan.py. Never commit.
 private_words.local.txt
+
+# Claude Code notes with machine-specific details.
+CLAUDE.local.md
